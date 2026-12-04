@@ -159,7 +159,7 @@ def main():
             message = (
                 f"🚆 <b>БГ:ВОЗ (Центр ↔ Вук)</b>\n"
                 f"{result}\n\n"
-                f"<a href='{item['link']}'>Подробнее</a>"
+                f"<a href='{item['link']}'>Подробнее</a> | <a href='{SITE_URL}'>Расписание</a>"
             )
             send_to_telegram(message)
             print(f"Отправлено (ID {item['id']}): {result}")
