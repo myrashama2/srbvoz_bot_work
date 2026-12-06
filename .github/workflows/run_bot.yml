@@ -1,4 +1,4 @@
-name: Srbijavoz (work) Bot
+name: Srbijavoz (Prokop) Bot
 
 on:
   workflow_dispatch: # Позволяет запускать бота вручную кнопкой для проверки

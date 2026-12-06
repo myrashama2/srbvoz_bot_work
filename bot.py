@@ -16,8 +16,8 @@ SITE_URL = "https://w3.srbvoz.rs/redvoznje"
 STATE_FILE = "seen_news.json"
 SCHEDULE_FILE = "schedule.json"
 
-START_HOUR = 6             # Начало работы: 06:00
-END_HOUR = 21              # Конец работы: 21:00
+START_HOUR = 7             # Начало работы: 07:00
+END_HOUR = 19              # Конец работы: 19:00
 REQUEST_DELAY = 5
 MAX_RETRIES = 3
 TIMEZONE = ZoneInfo("Europe/Belgrade")
