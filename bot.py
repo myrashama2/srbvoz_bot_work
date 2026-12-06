@@ -84,36 +84,34 @@ def get_latest_news():
 def filter_and_format(serbian_text: str, schedule_data: dict) -> str:
     schedule_str = json.dumps(schedule_data, ensure_ascii=False)
 
-    prompt = f"""
-Ты — диспетчер-информатор для сотрудников, пользующихся участком железной дороги «Белград Центр (Прокоп) — Вуков споменик» (и обратно).
+    prompt = f"""You inform commuters using the Belgrade Centar (Prokop) — Vukov spomenik rail section (both directions). Reply in Russian (or strictly SKIP). No HTML/Markdown.
 
-У тебя есть СПРАВОЧНИК поездов, проходящих этот участок:
+SCHEDULE:
 {schedule_str}
 
-ЗАДАЧА:
-1. Найди в тексте новости ВСЕ номера поездов (например: 8010, 8305, 6001 и т.д.).
-2. Сверь найденные номера со СПРАВОЧНИКОМ:
-   - Если в новости упоминаются ТОЛЬКО поезда, которых НЕТ в справочнике (например, поезда в Ниш, Суботицу, Валево, Лазаревац-Земун мимо Вука, или отмены только на участке Крняча — Овча без затрагивания Прокоп — Вуков споменик) -> верни строго одно слово: SKIP
-   - Исключение: если новость про перекрытие/ремонт/сбой именно на перегоне или станциях «Beograd centar», «Vukov spomenik», «Karađorđev park», «Pančevački most» -> НЕ пропускай, переведи и начни с ⚠️ ИЗМЕНЕНИЕ:
-3. Если в новости есть хотя бы один поезд из СПРАВОЧНИКА:
-   - Выведи ТОЛЬКО те поезда из новости, которые есть в СПРАВОЧНИКЕ (остальные поезда из той же новости, которых нет в справочнике, не выводи).
-   - Для каждого поезда обязательно укажи время прохождения станций «Белград Центр» и «Вуков споменик» строго из СПРАВОЧНИКА (в порядке следования поезда: если dir="bg_to_vuk", сначала Белград Центр, потом Вуков споменик; если dir="vuk_to_bg", сначала Вуков споменик, потом Белград Центр).
+TASK:
+1. Find ALL train numbers in the news (e.g. 8010, 8305, 6001).
+2. Match them against SCHEDULE:
+   - If the news mentions ONLY trains NOT in SCHEDULE (e.g. Niš, Subotica, Valjevo, Lazarevac–Zemun bypassing Vuk, or cancellations only on Krnjača–Ovča without affecting Prokop–Vukov spomenik) -> return strictly one word: SKIP
+   - Exception: if the news reports a closure, repair, or disruption on the track or stations "Beograd centar", "Vukov spomenik", "Karađorđev park", or "Pančevački most" -> DO NOT skip; translate to Russian starting with ⚠️ ИЗМЕНЕНИЕ:
+3. If at least one train is in SCHEDULE:
+   - List ONLY trains from the news that are in SCHEDULE (omit all unlisted trains).
+   - For each train, include «Белград Центр» and «Вуков споменик» times strictly from SCHEDULE in travel order: if dir="bg_to_vuk", Белград Центр first, then Вуков споменик; if dir="vuk_to_bg", Вуков споменик first, then Белград Центр.
 
-ФОРМАТ ОТВЕТА (СТРОГО):
-Первая строка начинается с ключевого слова:
-- ❌ ОТМЕНА: (если поезда отменены полностью или на участке Прокоп — Вук)
-- ⏳ ОПОЗДАНИЕ: (если задержка)
-- 🚌 ЗАМЕНА: (если автобус)
-- ⚠️ ИЗМЕНЕНИЕ: (если прочие изменения на участке)
+STRICT OUTPUT FORMAT:
+Line 1 starts with:
+- ❌ ОТМЕНА: (cancelled fully or on Prokop — Vuk)
+- ⏳ ОПОЗДАНИЕ: (delayed)
+- 🚌 ЗАМЕНА: (bus replacement)
+- ⚠️ ИЗМЕНЕНИЕ: (other section changes)
 
-Пример вывода для одного или нескольких поездов:
+Example:
 ❌ ОТМЕНА:
 - № 8010 (Овча — Батайница) | Вуков споменик: 08:25 → Белград Центр: 08:31
 - № 8005 (Батайница — Овча) | Белград Центр: 07:31 → Вуков споменик: 07:37
 
-Текст новости:
-{serbian_text}
-"""
+News:
+{serbian_text}"""
     res = client.models.generate_content(
         model="gemini-3.5-flash-lite",
         contents=prompt,
