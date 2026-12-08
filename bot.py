@@ -20,6 +20,8 @@ START_HOUR = 7             # Начало работы: 07:00
 END_HOUR = 19              # Конец работы: 19:00
 REQUEST_DELAY = 5
 MAX_RETRIES = 3
+GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite")  # Основная и резервная модели
+GEMINI_RETRY_DELAYS = (10, 15)  # Паузы между повторными попытками при 503/сбое API
 TIMEZONE = ZoneInfo("Europe/Belgrade")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
@@ -112,11 +114,33 @@ Example:
 
 News:
 {serbian_text}"""
-    res = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-    )
-    return res.text.strip()
+
+    last_error = None
+    for model_name in GEMINI_MODELS:
+        total_attempts = len(GEMINI_RETRY_DELAYS) + 1
+        for attempt in range(1, total_attempts + 1):
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                )
+                text = (res.text or "").strip()
+                if text:
+                    return text
+                raise ValueError(f"Пустой ответ модели {model_name}")
+            except Exception as exc:
+                last_error = exc
+                print(
+                    f"Gemini ошибка ({model_name}, попытка {attempt}/{total_attempts}): {exc}"
+                )
+                if attempt <= len(GEMINI_RETRY_DELAYS):
+                    delay = GEMINI_RETRY_DELAYS[attempt - 1]
+                    print(f"Ждём {delay} сек перед повтором...")
+                    time.sleep(delay)
+        if model_name != GEMINI_MODELS[-1]:
+            print(f"Переключение с модели {model_name} на резервную...")
+
+    raise last_error
 
 
 def send_to_telegram(text: str):
@@ -150,7 +174,13 @@ def main():
     new_items = [item for item in news_list if item["id"] not in seen]
 
     for item in new_items:
-        result = filter_and_format(item["text"], schedule_data)
+        try:
+            result = filter_and_format(item["text"], schedule_data)
+        except Exception as exc:
+            # Не добавляем ID в seen_news.json, чтобы новость обработалась при следующем запуске
+            print(f"Пропуск новости ID {item['id']} из-за сбоя Gemini API: {exc}")
+            continue
+
         if result == "SKIP" or result.startswith("SKIP"):
             print(f"Пропущено (ID {item['id']} — не касается участка Прокоп-Вук)")
         else:
