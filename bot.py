@@ -15,7 +15,7 @@ GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 API_URL = "https://www.srbvoz.rs/wp-json/wp/v2/info_post?per_page=10"
 SITE_URL = "https://w3.srbvoz.rs/redvoznje"
 STATE_FILE = "seen_news.json"
-SCHEDULE_URL = "https://raw.githubusercontent.com/srbvozinfo/srbvoz_bot/main/data/schedule/bg_voz.json"
+SCHEDULE_URL = "https://raw.githubusercontent.com/redvoz-info/rs/main/data/schedule/bg_voz.json"
 SCHEDULE_FILE = "schedule.json"
 STATION_BG_CENTAR = "Београд Центар"
 STATION_VUK = "Вуков споменик"
@@ -33,7 +33,7 @@ client = genai.Client(api_key=GEMINI_API_KEY)
 
 
 def load_schedule():
-    # Загружаем единый справочник БГ:ВОЗ из репозитория srbvoz_bot с повторами при сетевом сбое
+    # Загружаем единый справочник БГ:ВОЗ из репозитория redvoz-info/rs с повторами при сетевом сбое
     headers = {"User-Agent": "Mozilla/5.0"}
     raw_data = None
     last_error = None
