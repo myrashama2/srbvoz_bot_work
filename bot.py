@@ -95,19 +95,21 @@ TASK:
 1. Find ALL train numbers in the news (e.g. 8010, 8305, 6001).
 2. Match them against SCHEDULE:
    - If the news mentions ONLY trains NOT in SCHEDULE (e.g. Niš, Subotica, Valjevo, Lazarevac–Zemun bypassing Vuk, or cancellations only on Krnjača–Ovča without affecting Prokop–Vukov spomenik) -> return strictly one word: SKIP
-   - Exception: if the news reports a closure, repair, or disruption on the track or stations "Beograd centar", "Vukov spomenik", "Karađorđev park", or "Pančevački most" -> DO NOT skip; translate to Russian starting with ⚠️ ИЗМЕНЕНИЕ:
+   - Exception (only when no trains match SCHEDULE): if the news reports a closure, repair, or disruption on the track or stations "Beograd centar", "Vukov spomenik", "Karađorđev park", or "Pančevački most" -> DO NOT skip; output ❌ ОТМЕНА: (if traffic is suspended) or ⚠️ ИЗМЕНЕНИЕ: and 1 short phrase naming the affected station/section (do not retell the news).
 3. If at least one train is in SCHEDULE:
    - List ONLY trains from the news that are in SCHEDULE (omit all unlisted trains).
    - For each train, include «Белград Центр» and «Вуков споменик» times strictly from SCHEDULE in travel order: if dir="bg_to_vuk", Белград Центр first, then Вуков споменик; if dir="vuk_to_bg", Вуков споменик first, then Белград Центр.
+   - Do NOT summarize, explain, or duplicate the news text (no reasons, commentary, or extra sentences before or after the train list — a link to the official news is added separately).
 
 STRICT OUTPUT FORMAT:
-Line 1 starts with:
-- ❌ ОТМЕНА: (cancelled fully or on Prokop — Vuk)
+Determine status from the news BODY context, NOT the headline: if the title says "Izmena saobraćaja" (traffic change) but the body states trains will not run / are cancelled / omitted ("neće saobraćati", "otkazani", "izostaju") or skip Prokop — Vukov spomenik, ALWAYS use ❌ ОТМЕНА:.
+Line 1 must contain ONLY one status label (no extra text on Line 1):
+- ❌ ОТМЕНА: (cancelled, will not run, or skips Prokop — Vuk, regardless of headline)
 - ⏳ ОПОЗДАНИЕ: (delayed)
 - 🚌 ЗАМЕНА: (bus replacement)
-- ⚠️ ИЗМЕНЕНИЕ: (other section changes)
+- ⚠️ ИЗМЕНЕНИЕ: (other section changes only when NOT cancelled, delayed, or bus-replaced)
 
-Example:
+Example (output ONLY the status line and matching trains, nothing else):
 ❌ ОТМЕНА:
 - № 8010 (Овча — Батайница) | Вуков споменик: 08:25 → Белград Центр: 08:31
 - № 8005 (Батайница — Овча) | Белград Центр: 07:31 → Вуков споменик: 07:37
