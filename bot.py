@@ -1,3 +1,4 @@
+import html
 import os
 import json
 import time
@@ -111,8 +112,8 @@ Line 1 must contain ONLY one status label (no extra text on Line 1):
 
 Example (output ONLY the status line and matching trains, nothing else):
 ❌ ОТМЕНА:
-- № 8010 (Овча — Батайница) | Вуков споменик: 08:25 → Белград Центр: 08:31
-- № 8005 (Батайница — Овча) | Белград Центр: 07:31 → Вуков споменик: 07:37
+- № 8010 (Овча — Батайница) | Вуков споменик: 08:29 → Белград Центр: 08:36
+- № 8005 (Батайница — Овча) | Белград Центр: 07:33 → Вуков споменик: 07:41
 
 News:
 {serbian_text}"""
@@ -145,8 +146,12 @@ News:
     raise last_error
 
 
-def send_to_telegram(text: str):
+def send_to_telegram(text: str) -> bool:
+    if not TG_CHAT_IDS:
+        print("Telegram: список TG_CHAT_ID пуст, пропуск.")
+        return True
     url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
+    any_sent = False
     for chat_id in TG_CHAT_IDS:
         try:
             data = {
@@ -157,9 +162,11 @@ def send_to_telegram(text: str):
             }
             resp = requests.post(url, json=data, timeout=15)
             resp.raise_for_status()
+            any_sent = True
             print(f"Отправлено в {chat_id}")
         except Exception as e:
             print(f"Ошибка отправки в {chat_id}: {e}")
+    return any_sent
 
 
 def main():
@@ -183,19 +190,26 @@ def main():
             print(f"Пропуск новости ID {item['id']} из-за сбоя Gemini API: {exc}")
             continue
 
-        if result == "SKIP" or result.startswith("SKIP"):
+        if result.upper().startswith("SKIP"):
             print(f"Пропущено (ID {item['id']} — не касается участка Прокоп-Вук)")
+            seen.add(item["id"])
+            save_seen(seen)
         else:
+            safe_result = html.escape(result)
+            safe_link = html.escape(str(item["link"]), quote=True)
             message = (
                 f"🚆 <b>БГ:ВОЗ (Центр ↔ Вук)</b>\n"
-                f"{result}\n\n"
-                f"<a href='{item['link']}'>Подробнее</a> | <a href='{SITE_URL}'>Расписание</a>"
+                f"{safe_result}\n\n"
+                f"<a href='{safe_link}'>Подробнее</a> | <a href='{SITE_URL}'>Расписание</a>"
             )
-            send_to_telegram(message)
-            print(f"Отправлено (ID {item['id']}): {result}")
-
-        seen.add(item["id"])
-        save_seen(seen)
+            if send_to_telegram(message):
+                print(f"Отправлено (ID {item['id']}): {result}")
+                seen.add(item["id"])
+                save_seen(seen)
+            else:
+                print(
+                    f"Новость ID {item['id']} не отмечена как обработанная из-за сбоя отправки в Telegram"
+                )
         time.sleep(2)
 
 
