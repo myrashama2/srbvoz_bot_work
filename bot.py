@@ -15,12 +15,16 @@ GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 API_URL = "https://www.srbvoz.rs/wp-json/wp/v2/info_post?per_page=10"
 SITE_URL = "https://w3.srbvoz.rs/redvoznje"
 STATE_FILE = "seen_news.json"
+SCHEDULE_URL = "https://raw.githubusercontent.com/srbvozinfo/srbvoz_bot/main/data/schedule/bg_voz.json"
 SCHEDULE_FILE = "schedule.json"
+STATION_BG_CENTAR = "Београд Центар"
+STATION_VUK = "Вуков споменик"
 
 START_HOUR = 7             # Начало работы: 07:00
 END_HOUR = 19              # Конец работы: 19:00
 REQUEST_DELAY = 5
 MAX_RETRIES = 3
+SCHEDULE_RETRIES = 3       # 1 основная + 2 повторные попытки загрузки расписания
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite")  # Основная и резервная модели
 GEMINI_RETRY_DELAYS = (10, 15)  # Паузы между повторными попытками при 503/сбое API
 TIMEZONE = ZoneInfo("Europe/Belgrade")
@@ -29,8 +33,70 @@ client = genai.Client(api_key=GEMINI_API_KEY)
 
 
 def load_schedule():
-    with open(SCHEDULE_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
+    # Загружаем единый справочник БГ:ВОЗ из репозитория srbvoz_bot с повторами при сетевом сбое
+    headers = {"User-Agent": "Mozilla/5.0"}
+    raw_data = None
+    last_error = None
+
+    for attempt in range(1, SCHEDULE_RETRIES + 1):
+        try:
+            response = requests.get(SCHEDULE_URL, headers=headers, timeout=30)
+            response.raise_for_status()
+            data = response.json()
+            if isinstance(data, dict) and data:
+                raw_data = data
+                break
+            raise ValueError("Пустой или некорректный JSON расписания")
+        except Exception as exc:
+            last_error = exc
+            print(
+                f"Ошибка загрузки расписания (попытка {attempt}/{SCHEDULE_RETRIES}): {exc}"
+            )
+            if attempt < SCHEDULE_RETRIES:
+                time.sleep(REQUEST_DELAY)
+
+    if raw_data is None:
+        if os.path.exists(SCHEDULE_FILE):
+            print(f"Используем резервный локальный файл {SCHEDULE_FILE}")
+            with open(SCHEDULE_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        raise RuntimeError(
+            f"Не удалось загрузить расписание по {SCHEDULE_URL}: {last_error}"
+        ) from last_error
+
+    schedule = {}
+    for train_num, train_info in raw_data.items():
+        if not isinstance(train_info, dict):
+            continue
+        stops = train_info.get("stops")
+        if not isinstance(stops, list):
+            continue
+
+        bg_idx = None
+        bg_time = None
+        vuk_idx = None
+        vuk_time = None
+
+        for idx, stop in enumerate(stops):
+            if not isinstance(stop, dict):
+                continue
+            station = stop.get("station", "").strip()
+            if station == STATION_BG_CENTAR and bg_idx is None:
+                bg_idx = idx
+                bg_time = stop.get("time", "").strip()
+            elif station == STATION_VUK and vuk_idx is None:
+                vuk_idx = idx
+                vuk_time = stop.get("time", "").strip()
+
+        if bg_idx is not None and vuk_idx is not None:
+            schedule[str(train_num)] = {
+                "route": train_info.get("line", ""),
+                "bg_centar": bg_time,
+                "vuk": vuk_time,
+                "dir": "bg_to_vuk" if bg_idx < vuk_idx else "vuk_to_bg",
+            }
+
+    return schedule
 
 
 def load_seen():
