@@ -1,5 +1,6 @@
 import html
 import os
+import re
 import json
 import time
 from datetime import datetime
@@ -19,6 +20,30 @@ SCHEDULE_URL = "https://raw.githubusercontent.com/redvoz-info/rs/main/data/sched
 SCHEDULE_FILE = "schedule.json"
 STATION_BG_CENTAR = "Београд Центар"
 STATION_VUK = "Вуков споменик"
+
+STATUS_HEADERS = {
+    "cancel": "❌ ОТМЕНА:",
+    "delay": "⏳ ОПОЗДАНИЕ:",
+    "bus": "🚌 ЗАМЕНА:",
+    "change": "⚠️ ИЗМЕНЕНИЕ:",
+}
+STATUS_ORDER = ("cancel", "bus", "delay", "change")
+
+SECTION_KEYWORDS = (
+    "beograd centar",
+    "београд центар",
+    "prokop",
+    "прокоп",
+    "vukov spomenik",
+    "вуков споменик",
+    "karađorđev park",
+    "karadjordjev park",
+    "карађорђев парк",
+    "pančevački most",
+    "pancevacki most",
+    "панчевачки мост",
+)
+BG_VOZ_KEYWORDS = ("bg:voz", "bg voz", "бг:воз", "бг воз")
 
 START_HOUR = 7             # Начало работы: 07:00
 END_HOUR = 19              # Конец работы: 19:00
@@ -150,40 +175,53 @@ def get_latest_news():
     return list(reversed(items))
 
 
-def filter_and_format(serbian_text: str, schedule_data: dict) -> str:
-    schedule_str = json.dumps(schedule_data, ensure_ascii=False)
+def normalize_route_ru(route: str) -> str:
+    # Приводим сербскую кириллицу в названии маршрута к привычному русскому виду
+    replacements = (
+        ("Љ", "Ль"), ("љ", "ль"),
+        ("Њ", "Нь"), ("њ", "нь"),
+        ("Ђ", "Дж"), ("ђ", "дж"),
+        ("Ћ", "Ч"), ("ћ", "ч"),
+        ("Џ", "Дж"), ("џ", "дж"),
+        ("Ј", "Й"), ("ј", "й"),
+    )
+    out = route or ""
+    for src, dst in replacements:
+        out = out.replace(src, dst)
+    return out
 
-    prompt = f"""You inform passengers using the Beograd centar (Prokop) — Vukov spomenik rail section (both directions). Reply in Russian (or strictly SKIP). No HTML/Markdown.
 
-SCHEDULE:
-{schedule_str}
+def _strip_dates_and_times(text: str) -> str:
+    # Убираем даты, время и годы, чтобы не путать их с номерами поездов
+    cleaned = re.sub(r"\b\d{1,2}\.\d{1,2}\.\d{2,4}\.?", " ", text)
+    cleaned = re.sub(r"\b\d{1,2}:\d{2}\b", " ", cleaned)
+    cleaned = re.sub(r"\b20\d{2}\.?\s*(?:god\w*|г\.?)", " ", cleaned, flags=re.IGNORECASE)
+    return cleaned
 
-TASK:
-1. Find ALL train numbers in the news (e.g. 8010, 8305, 6001).
-2. Match them against SCHEDULE:
-   - If the news mentions ONLY trains NOT in SCHEDULE (e.g. Niš, Subotica, Valjevo, Lazarevac–Zemun bypassing Vuk, or cancellations only on Krnjača–Ovča without affecting Prokop–Vukov spomenik) -> return strictly one word: SKIP
-   - Exception (only when no trains match SCHEDULE): if the news reports a closure, repair, or disruption on the track or stations "Beograd centar", "Vukov spomenik", "Karađorđev park", or "Pančevački most" -> DO NOT skip; output ❌ ОТМЕНА: (if traffic is suspended) or ⚠️ ИЗМЕНЕНИЕ: and 1 short phrase naming the affected station/section (do not retell the news).
-3. If at least one train is in SCHEDULE:
-   - List ONLY trains from the news that are in SCHEDULE (omit all unlisted trains).
-   - For each train, include «Белград Центр» and «Вуков споменик» times strictly from SCHEDULE in travel order: if dir="bg_to_vuk", Белград Центр first, then Вуков споменик; if dir="vuk_to_bg", Вуков споменик first, then Белград Центр.
-   - Do NOT summarize, explain, or duplicate the news text (no reasons, commentary, or extra sentences before or after the train list — a link to the official news is added separately).
 
-STRICT OUTPUT FORMAT:
-Determine status from the news BODY context, NOT the headline: if the title says "Izmena saobraćaja" (traffic change) but the body states trains will not run / are cancelled / omitted ("neće saobraćati", "otkazani", "izostaju") or skip Prokop — Vukov spomenik, ALWAYS use ❌ ОТМЕНА:.
-Line 1 must contain ONLY one status label (no extra text on Line 1):
-- ❌ ОТМЕНА: (cancelled, will not run, or skips Prokop — Vuk, regardless of headline)
-- ⏳ ОПОЗДАНИЕ: (delayed)
-- 🚌 ЗАМЕНА: (bus replacement)
-- ⚠️ ИЗМЕНЕНИЕ: (other section changes only when NOT cancelled, delayed, or bus-replaced)
+def extract_matched_trains(serbian_text: str, schedule_data: dict) -> tuple[list[str], bool]:
+    # Детерминированно находим номера поездов из schedule_data и проверяем наличие прочих номеров
+    cleaned = _strip_dates_and_times(serbian_text)
+    all_nums = re.findall(r"\b\d{2,5}\b", cleaned)
 
-Example (output ONLY the status line and matching trains, nothing else):
-❌ ОТМЕНА:
-- № 8010 (Овча — Батайница) | Вуков споменик: 08:29 → Белград Центр: 08:36
-- № 8005 (Батайница — Овча) | Белград Центр: 07:33 → Вуков споменик: 07:41
+    matched = []
+    seen_nums = set()
+    for num in all_nums:
+        if num in schedule_data and num not in seen_nums:
+            matched.append(num)
+            seen_nums.add(num)
 
-News:
-{serbian_text}"""
+    has_other_train_refs = bool(
+        re.search(
+            r"(?:voz\w*|br\.|broj\w*|№)\s*\d{2,5}\b|\b[1-9]\d{3,4}\b",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+    )
+    return matched, has_other_train_refs
 
+
+def _call_gemini_json(prompt: str) -> dict:
     last_error = None
     for model_name in GEMINI_MODELS:
         total_attempts = len(GEMINI_RETRY_DELAYS) + 1
@@ -192,11 +230,13 @@ News:
                 res = client.models.generate_content(
                     model=model_name,
                     contents=prompt,
+                    config={"response_mime_type": "application/json"},
                 )
-                text = (res.text or "").strip()
-                if text:
-                    return text
-                raise ValueError(f"Пустой ответ модели {model_name}")
+                raw_text = (res.text or "").strip()
+                parsed = json.loads(raw_text)
+                if isinstance(parsed, dict):
+                    return parsed
+                raise ValueError(f"Некорректный JSON-ответ модели {model_name}: {parsed}")
             except Exception as exc:
                 last_error = exc
                 print(
@@ -212,10 +252,134 @@ News:
     raise last_error
 
 
+def _classify_matched_trains(serbian_text: str, matched_trains: list[str]) -> dict[str, str]:
+    trains_list = ", ".join(matched_trains)
+    prompt = f"""Classify how this Srbijavoz news affects these specific trains on the rail section [Beograd centar — Vukov spomenik]: {trains_list}.
+
+Line station order:
+Batajnica – Zemun – Novi Beograd – [Beograd centar – Karađorđev park – Vukov spomenik] – Pančevački most – Krnjača – Ovča
+
+RULES:
+- Determine status from the ACTUAL BODY CONTENT, NOT the headline! Srbijavoz titles almost always say "Izmena saobraćaja" even when trains are cancelled ("neće saobraćati", "otkazani", "izostaju").
+- For EACH train in [{trains_list}], assign one value:
+  - "cancel": train is fully cancelled ("neće saobraćati", "otkazan", "izostaje") OR partially cancelled on a segment that includes/breaks [Beograd centar — Vukov spomenik] (e.g., cancelled on Beograd centar – Ovča, Batajnica – Vukov spomenik, or Zemun – Pančevački most).
+  - "delay": train is delayed ("kasni", "kašnjenje").
+  - "bus": replaced by bus ("autobus") on [Beograd centar — Vukov spomenik].
+  - "change": other traffic change affecting [Beograd centar — Vukov spomenik] (not cancel/delay/bus).
+  - "skip": ONLY if the news explicitly states a partial cancellation/change strictly OUTSIDE [Beograd centar — Vukov spomenik] (e.g., only on Pančevački most – Ovča, Krnjača – Ovča, or Batajnica – Zemun) so the train still runs normally between Beograd centar and Vukov spomenik.
+
+Return JSON ONLY:
+{{"trains": {{"<train_number>": "cancel|delay|bus|change|skip"}}}}
+
+News:
+{serbian_text}"""
+
+    parsed = _call_gemini_json(prompt)
+    raw_map = parsed.get("trains")
+    if not isinstance(raw_map, dict):
+        raw_map = {}
+
+    valid_statuses = set(STATUS_HEADERS.keys()) | {"skip"}
+    normalized: dict[str, str] = {}
+    for num in matched_trains:
+        val = str(raw_map.get(num, "")).strip().lower()
+        if val in valid_statuses:
+            normalized[num] = val
+
+    # Защита: если модель пропустила ключ для одного из найденных поездов, наследуем статус других
+    fallback_status = next(
+        (st for st in normalized.values() if st in STATUS_HEADERS),
+        "change",
+    )
+    for num in matched_trains:
+        if num not in normalized:
+            normalized[num] = fallback_status
+
+    return normalized
+
+
+def _classify_section_alert(serbian_text: str) -> dict:
+    prompt = f"""Check if this Srbijavoz news reports a track/station disruption, closure, repair, power outage, or system-wide BG:VOZ alert that directly affects train movement on the section [Beograd centar — Vukov spomenik].
+
+RULES:
+- Return affects_section=false if the news is ONLY about specific trains NOT on the Beograd centar — Vukov spomenik BG:VOZ route (e.g., InterCity/Regio trains to Niš, Novi Sad, Subotica, Valjevo, Bar departing from Beograd centar), ticket offices, promotions, or other routes.
+- Return affects_section=true ONLY if traffic on [Beograd centar — Vukov spomenik] itself is suspended, disrupted, repaired, bus-replaced, or restored (including system-wide BG:VOZ suspension/restoration without train numbers).
+- Determine status from body content, NOT headline: "cancel" (traffic suspended/cancelled), "delay", "bus", "change".
+- If affects_section=true, provide "note": 1 ultra-short Russian phrase (max 10 words, plain text, no HTML/Markdown, do not retell the full news).
+
+Return JSON ONLY:
+{{"affects_section": true, "status": "cancel|delay|bus|change", "note": "..."}}
+
+News:
+{serbian_text}"""
+
+    return _call_gemini_json(prompt)
+
+
+def format_trains_message(
+    matched_trains: list[str],
+    train_statuses: dict[str, str],
+    schedule_data: dict,
+) -> str:
+    # Собираем итоговый текст строго по данным schedule_data с группировкой по статусу
+    grouped: dict[str, list[str]] = {st: [] for st in STATUS_ORDER}
+    for num in matched_trains:
+        status = train_statuses.get(num, "skip")
+        if status not in grouped:
+            continue
+        info = schedule_data[num]
+        route = normalize_route_ru(info.get("route", ""))
+        bg_time = info.get("bg_centar", "")
+        vuk_time = info.get("vuk", "")
+        if info.get("dir") == "bg_to_vuk":
+            times_part = f"Белград Центр: {bg_time} → Вуков споменик: {vuk_time}"
+        else:
+            times_part = f"Вуков споменик: {vuk_time} → Белград Центр: {bg_time}"
+        grouped[status].append(f"- № {num} ({route}) | {times_part}")
+
+    blocks = []
+    for status in STATUS_ORDER:
+        lines = grouped[status]
+        if lines:
+            blocks.append(STATUS_HEADERS[status] + "\n" + "\n".join(lines))
+
+    if not blocks:
+        return "SKIP"
+    return "\n\n".join(blocks)
+
+
+def filter_and_format(serbian_text: str, schedule_data: dict) -> str:
+    matched_trains, has_other_train_refs = extract_matched_trains(serbian_text, schedule_data)
+
+    if matched_trains:
+        train_statuses = _classify_matched_trains(serbian_text, matched_trains)
+        print(f"Совпавшие поезда: {matched_trains} | статусы: {train_statuses}")
+        return format_trains_message(matched_trains, train_statuses, schedule_data)
+
+    lower_text = serbian_text.lower()
+    mentions_section = any(kw in lower_text for kw in SECTION_KEYWORDS)
+    mentions_bg_voz = any(kw in lower_text for kw in BG_VOZ_KEYWORDS)
+
+    # Без совпавших поездов вызываем Gemini только при упоминании станций участка или общем сбое BG:VOZ без номеров
+    if not mentions_section and not (mentions_bg_voz and not has_other_train_refs):
+        print("Локальный пропуск (нет поездов из расписания и упоминаний участка)")
+        return "SKIP"
+
+    alert = _classify_section_alert(serbian_text)
+    print(f"Проверка общей новости по участку: {alert}")
+    if not alert.get("affects_section"):
+        return "SKIP"
+
+    status = str(alert.get("status", "change")).strip().lower()
+    header = STATUS_HEADERS.get(status, STATUS_HEADERS["change"])
+    note = str(alert.get("note", "")).strip()
+    return f"{header}\n{note}" if note else header
+
+
 def send_to_telegram(text: str) -> bool:
     if not TG_CHAT_IDS:
-        print("Telegram: список TG_CHAT_ID пуст, пропуск.")
-        return True
+        print("Telegram: список TG_CHAT_ID пуст, отправка не выполнена.")
+        return False
     url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
     any_sent = False
     for chat_id in TG_CHAT_IDS:
