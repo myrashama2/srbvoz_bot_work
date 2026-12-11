@@ -46,7 +46,7 @@ SECTION_KEYWORDS = (
 BG_VOZ_KEYWORDS = ("bg:voz", "bg voz", "бг:воз", "бг воз")
 
 START_HOUR = 7             # Начало работы: 07:00
-END_HOUR = 19              # Конец работы: 19:00
+END_HOUR = 20              # Конец работы: 20:00
 REQUEST_DELAY = 5
 MAX_RETRIES = 3
 SCHEDULE_RETRIES = 3       # 1 основная + 2 повторные попытки загрузки расписания
