@@ -153,7 +153,7 @@ def get_latest_news():
 def filter_and_format(serbian_text: str, schedule_data: dict) -> str:
     schedule_str = json.dumps(schedule_data, ensure_ascii=False)
 
-    prompt = f"""You inform commuters using the Belgrade Centar (Prokop) — Vukov spomenik rail section (both directions). Reply in Russian (or strictly SKIP). No HTML/Markdown.
+    prompt = f"""You inform passengers using the Beograd centar (Prokop) — Vukov spomenik rail section (both directions). Reply in Russian (or strictly SKIP). No HTML/Markdown.
 
 SCHEDULE:
 {schedule_str}
@@ -237,7 +237,7 @@ def send_to_telegram(text: str) -> bool:
 
 def main():
     now = datetime.now(TIMEZONE)
-    print(f"[{now.strftime('%Y-%m-%d %H:%M:%S')}] Проверка для рабочего чата...")
+    print(f"[{now.strftime('%Y-%m-%d %H:%M:%S')}] Проверка для участка Beograd centar — Vukov spomenik...")
 
     if not (START_HOUR <= now.hour < END_HOUR):
         print("Ночной режим. Выход.")
